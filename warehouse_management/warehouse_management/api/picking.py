@@ -215,6 +215,7 @@ def get_item_storage_bins(warehouse, item_code=None, barcode=None):
             filters={
                 "name": ["in", list({row.parent for row in bin_items})],
                 "warehouse": ["in", warehouses],
+                "is_flagged": 0,
             },
             fields=["name", "rack"],
         )
@@ -391,17 +392,28 @@ def create_pick_list_from_bins(data=None):
         qty = request["qty"]
 
         storage_bin = storage_bin_map.get(bin_name)
-        storage_bin = storage_bin_map.get(bin_name)
 
         if not storage_bin:
             frappe.throw(
                 _("Storage Bin {0} does not exist.").format(bin_name)
             )
 
-        if storage_bin.warehouse != mr.set_from_warehouse:
+        allowed_warehouses = [mr.set_from_warehouse] + frappe.get_all(
+            "Warehouse",
+            filters={
+                "main_warehouse": mr.set_from_warehouse,
+                "is_sub_warehouse": 1,
+                "include_in_transaction": 1,
+                "disabled": 0,
+            },
+            pluck="name",
+        )
+
+        if storage_bin.warehouse not in allowed_warehouses:
             frappe.throw(
                 _(
-                    "Storage Bin {0} is not assigned to source warehouse {1}."
+                    "Storage Bin {0} is not assigned to source warehouse {1} "
+                    "or its sub-warehouses."
                 ).format(
                     bin_name,
                     mr.set_from_warehouse,
