@@ -139,16 +139,15 @@
   },
   {
    "fieldname": "replaced_bin_assignment",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "Replaced Bin Assignment",
-   "options": "Bin Assignment",
    "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 11:02:45.535225",
+ "modified": "2026-12-02 11:24:54.625466",
  "modified_by": "Administrator",
  "module": "Warehouse Management",
  "name": "Bin Assignment",
