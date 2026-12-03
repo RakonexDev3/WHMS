@@ -7,7 +7,7 @@ frappe.listview_settings["Purchase Order"] = {
                     __("Fetch the latest Purchase Orders from External ERP?"),
                     () => {
                         frappe.call({
-                            method: "warehouse_management.warehouse_management.api.external_purchase_order.import_external_purchase_orders",
+                            method: "warehouse_management.events.external_purchase_order.import_external_purchase_orders",
                             type: "POST",
                             freeze: true,
                             freeze_message: __("Fetching Purchase Orders..."),
