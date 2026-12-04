@@ -50,10 +50,12 @@ fixtures = [
 	{
 		"doctype": "Warehouse Type",
 		"filters": [
-			["name", "in", ["Bay", "Storage", "Hold", "Outward","Consignment","Damaged"]]
+			["name", "in", ["Bay", "Storage", "Hold", "Outward", "Consignment", "Damaged"]]
 		]
 	},
 ]
+
+# Apps
 # ------------------
 
 # required_apps = []
@@ -76,7 +78,7 @@ fixtures = [
 # app_include_css = "/assets/warehouse_management/css/warehouse_management.css"
 app_include_js = [
 	"/assets/warehouse_management/js/stock_availability.js",
-    "/assets/warehouse_management/js/warehouse_filter.js"
+	"/assets/warehouse_management/js/warehouse_filter.js"
 ]
 
 # include js, css files in header of web template
@@ -99,11 +101,11 @@ doctype_js = {
 	"Warehouse" : "public/js/warehouse.js",
 	"Material Request" : "public/js/material_request.js",
 	"Pick List": "public/js/pick_list.js",
-    "Purchase Order": "public/js/purchase_order.js",
+	"Purchase Order": "public/js/purchase_order.js",
 }
 doctype_list_js = {
 	"Material Request": "public/js/material_request_list.js",
-    "Purchase Order": "public/js/purchase_order_list.js",
+	"Purchase Order": "public/js/purchase_order_list.js",
 }
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
