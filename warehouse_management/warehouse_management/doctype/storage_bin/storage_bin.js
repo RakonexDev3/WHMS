@@ -16,6 +16,9 @@ frappe.ui.form.on("Storage Bin", {
             "Warehouse", frm.doc.warehouse, "warehouse_type"
         );
 
-        frm.toggle_display("is_default", r.message?.warehouse_type === "Bay");
+        frm.toggle_display(
+            "is_default",
+            ["Bay", "Storage"].includes(r.message?.warehouse_type)
+        );
     }
 });
