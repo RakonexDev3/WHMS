@@ -9,10 +9,10 @@ from erpnext.stock.doctype.pick_list.pick_list import create_stock_entry as make
 
 @frappe.whitelist()
 def get_pick_lists():
-    """Return open Pick Lists for the logged-in Picker's active warehouse."""
+    """Return open Pick Lists for the logged-in Packer's active warehouse."""
 
-    if "Picker" not in frappe.get_roles(frappe.session.user):
-        frappe.throw(_("Only users with Picker role can access Pick Lists."))
+    if "Packer" not in frappe.get_roles(frappe.session.user):
+        frappe.throw(_("Only users with Packer role can access Pick Lists."))
 
     active_warehouse = frappe.db.get_value(
         "Employee",
