@@ -1,5 +1,19 @@
+// Copyright (c) 2026, Rakonex and contributors
+// For license information, please see license.txt
+
+const purchase_order_settings =
+    frappe.listview_settings["Purchase Order"] || {};
+
+const original_onload = purchase_order_settings.onload;
+
 frappe.listview_settings["Purchase Order"] = {
+    ...purchase_order_settings,
+
     onload(listview) {
+        if (original_onload) {
+            original_onload.call(this, listview);
+        }
+
         listview.page.add_inner_button(
             __("Fetch Purchase Orders"),
             () => {
