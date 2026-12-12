@@ -80,19 +80,10 @@ def get_or_create_supplier(partner):
     if supplier:
         return supplier
 
-    supplier_group = frappe.db.get_value(
-        "Supplier Group",
-        {"is_group": 0},
-        "name",
-    )
-
-    if not supplier_group:
-        frappe.throw(_("No valid Supplier Group found."))
-
     supplier = frappe.get_doc({
         "doctype": "Supplier",
         "supplier_name": supplier_name,
-        "supplier_group": supplier_group,
+        "supplier_group": "Distributors",
         "supplier_type": "Company",
     })
 
@@ -110,20 +101,11 @@ def get_or_create_item(item_code, product_name, uom):
     if frappe.db.exists("Item", item_code):
         return item_code
 
-    item_group = frappe.db.get_value(
-        "Item Group",
-        {"is_group": 0},
-        "name",
-    )
-
-    if not item_group:
-        frappe.throw(_("No valid Item Group found."))
-
     item = frappe.get_doc({
         "doctype": "Item",
         "item_code": item_code,
         "item_name": product_name,
-        "item_group": item_group,
+        "item_group": "Products",
         "stock_uom": uom,
         "is_stock_item": 1,
         "is_purchase_item": 1,
@@ -162,7 +144,8 @@ def import_external_purchase_orders():
                 "partner_id",
                 "date_order",
                 "currency_id",
-                "currency_rate"
+                "currency_rate",
+                "picking_type_id",
             ],
             "order": "create_date desc, id desc",
             "limit": 20,
@@ -211,6 +194,69 @@ def import_external_purchase_orders():
         }
 
     # --------------------------------------------------
+    # Fetch Warehouse Mappings
+    # --------------------------------------------------
+
+    picking_type_ids = list({
+        order["picking_type_id"][0]
+        for order in new_orders
+        if order.get("picking_type_id")
+    })
+
+    picking_types = execute_external_erp(
+        "stock.picking.type",
+        "search_read",
+        domain=[["id", "in", picking_type_ids]],
+        options={
+            "fields": ["id", "warehouse_id"],
+        },
+    ) if picking_type_ids else []
+
+    external_warehouse_ids = list({
+        picking_type["warehouse_id"][0]
+        for picking_type in picking_types
+        if picking_type.get("warehouse_id")
+    })
+
+    external_warehouses = execute_external_erp(
+        "stock.warehouse",
+        "search_read",
+        domain=[["id", "in", external_warehouse_ids]],
+        options={
+            "fields": ["id", "name", "code"],
+        },
+    ) if external_warehouse_ids else []
+
+    warehouse_code_map = {
+        wh["id"]: wh["code"]
+        for wh in external_warehouses
+    }
+
+    warehouse_map = {}
+
+    for picking_type in picking_types:
+        external_warehouse = picking_type.get("warehouse_id")
+
+        if not external_warehouse:
+            continue
+
+        warehouse_code = warehouse_code_map.get(
+            external_warehouse[0]
+        )
+
+        if not warehouse_code:
+            continue
+
+        warehouse = frappe.db.get_value(
+            "Warehouse",
+            {"external_wh_id": warehouse_code},
+            "name",
+        )
+
+        if warehouse:
+            warehouse_map[picking_type["id"]] = warehouse
+
+    # --------------------------------------------------
     # Fetch Purchase Order Lines
     # --------------------------------------------------
 
@@ -253,6 +299,24 @@ def import_external_purchase_orders():
     for order in new_orders:
         try:
             company = frappe.defaults.get_user_default("Company")
+
+            # Get warehouse for this Purchase Order
+            picking_type = order.get("picking_type_id")
+
+            if not picking_type:
+                frappe.throw(
+                    _("Deliver To is missing in External Purchase Order.")
+                )
+
+            warehouse = warehouse_map.get(picking_type[0])
+
+            if not warehouse:
+                frappe.throw(
+                    _("ERPNext Warehouse mapping not found for {0}.").format(
+                        picking_type[1]
+                    )
+                )
+
             supplier = get_or_create_supplier(order.get("partner_id"))
 
             # Currency from External ERP
@@ -284,6 +348,7 @@ def import_external_purchase_orders():
 
             po.transaction_date = getdate(order["date_order"])
             po.conversion_rate = currency_rate
+            po.set_warehouse = warehouse
 
             # --------------------------------------------------
             # Items
@@ -360,6 +425,7 @@ def import_external_purchase_orders():
                         "uom": item_uom,
                         "conversion_factor": 1,
                         "rate": flt(line.get("price_unit")),
+                        "warehouse": warehouse,
                         "schedule_date": (
                             getdate(line["date_planned"])
                             if line.get("date_planned")
