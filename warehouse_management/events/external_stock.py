@@ -3,7 +3,7 @@ import frappe
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from frappe.utils import flt
+from frappe.utils import flt, now_datetime
 from erpnext.stock.utils import get_stock_balance
 
 from warehouse_management.events.external_purchase_order import execute_external_erp
@@ -171,12 +171,12 @@ def get_warehouse_mapping():
 
 
 def get_or_create_stock_item(product):
-    """Create ERPNext Item and UOM if missing."""
+    """Get existing Item or create Item and UOM if missing."""
 
     item_code = product["default_code"].strip()
 
     if frappe.db.exists("Item", item_code):
-        return item_code
+        return frappe.get_doc("Item", item_code)
 
     uom_data = product.get("uom_id")
     uom = uom_data[1].strip() if uom_data else "PCS"
@@ -187,33 +187,25 @@ def get_or_create_stock_item(product):
             "uom_name": uom,
         }).insert(ignore_permissions=True)
 
-    item_group = (
-        frappe.db.get_single_value("Stock Settings", "item_group")
-        or "Products"
-    )
-
     item = frappe.get_doc({
         "doctype": "Item",
         "item_code": item_code,
-        "item_name": product.get("name") or item_code,
-        "item_group": item_group,
+        "item_name": product.get("name"),
+        "item_group": "Products",
         "stock_uom": uom,
         "is_stock_item": 1,
     })
 
     item.insert(ignore_permissions=True)
 
-    return item.name
+    return item
 
 
 @frappe.whitelist(methods=["POST"])
 def sync_external_stock():
     """Synchronize External ERP stock changes from the last 24 hours."""
 
-    company = (
-        frappe.defaults.get_user_default("Company")
-        or frappe.db.get_single_value("Global Defaults", "default_company")
-    )
+    company = frappe.defaults.get_user_default("Company")
 
     result = {
         "movements": 0,
@@ -238,7 +230,7 @@ def sync_external_stock():
     location_map = get_warehouse_mapping()
 
     # Aggregate stock quantities
-    balances = defaultdict(float)
+    balances = defaultdict(lambda: defaultdict(float))
 
     for quant in quants:
         if not quant.get("product_id") or not quant.get("location_id"):
@@ -249,11 +241,48 @@ def sync_external_stock():
         warehouse = location_map.get(location_id)
 
         if warehouse:
-            balances[(product_id, warehouse)] += flt(
+            balances[product_id][warehouse] += flt(
                 quant.get("quantity")
             )
 
     reconciliation_items = []
+
+    # Fetch existing Items
+    item_codes = list({
+        product["default_code"].strip()
+        for product in products.values()
+    })
+
+    existing_items = {
+        row.name: row
+        for row in frappe.get_all(
+            "Item",
+            filters={"name": ["in", item_codes]},
+            fields=[
+                "name",
+                "is_stock_item",
+                "has_serial_no",
+                "has_batch_no"
+            ]
+        )
+    }
+
+    # Fetch existing Axanta stock balances
+    axanta_sync_enabled = frappe.db.exists(
+        "DocType", "Axanta Stock Balance Sync"
+    )
+
+    existing_balances = {}
+
+    if axanta_sync_enabled:
+        existing_balances = {
+            (row.item, row.warehouse): row.name
+            for row in frappe.get_all(
+                "Axanta Stock Balance Sync",
+                filters={"item": ["in", item_codes]},
+                fields=["name", "item", "warehouse"]
+            )
+        }
 
     # Prepare reconciliation items
     for product_id in product_ids:
@@ -268,11 +297,7 @@ def sync_external_stock():
 
         item_code = product["default_code"].strip()
 
-        product_balances = {
-            warehouse: qty
-            for (pid, warehouse), qty in balances.items()
-            if pid == product_id
-        }
+        product_balances = balances.get(product_id)
 
         if not product_balances:
             result["skipped"].append({
@@ -282,16 +307,14 @@ def sync_external_stock():
             continue
 
         try:
-            if not frappe.db.exists("Item", item_code):
-                item_code = get_or_create_stock_item(product)
-                result["created_items"].append(item_code)
+            item = existing_items.get(item_code)
 
-            item = frappe.db.get_value(
-                "Item",
-                item_code,
-                ["is_stock_item", "has_serial_no", "has_batch_no"],
-                as_dict=True,
-            )
+            if not item:
+                item = get_or_create_stock_item(product)
+                item_code = item.name
+
+                existing_items[item_code] = item
+                result["created_items"].append(item_code)
 
             if not item.is_stock_item:
                 result["skipped"].append({
@@ -308,6 +331,14 @@ def sync_external_stock():
                 continue
 
             for warehouse, external_qty in product_balances.items():
+                if axanta_sync_enabled:
+                    save_axanta_stock_balance(
+                        item_code=item_code,
+                        sku=str(product_id),
+                        warehouse=warehouse,
+                        system_qty=external_qty,
+                        existing_balances=existing_balances
+                    )
 
                 # Skip negative quantities
                 if external_qty < 0:
@@ -401,3 +432,30 @@ def scheduled_external_stock_sync():
     """Daily scheduled stock synchronization."""
 
     return sync_external_stock()
+
+
+def save_axanta_stock_balance(item_code, sku, warehouse, system_qty, existing_balances):
+    key = (item_code, warehouse)
+    balance_name = existing_balances.get(key)
+
+    values = {
+        "sku": sku,
+        "system_qty": system_qty,
+        "last_sync": now_datetime()
+    }
+
+    if balance_name:
+        frappe.db.set_value(
+            "Axanta Stock Balance Sync",
+            balance_name,
+            values
+        )
+    else:
+        doc = frappe.get_doc({
+            "doctype": "Axanta Stock Balance Sync",
+            "item": item_code,
+            "warehouse": warehouse,
+            **values
+        }).insert(ignore_permissions=True)
+
+        existing_balances[key] = doc.name
